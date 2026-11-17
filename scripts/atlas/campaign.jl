@@ -295,6 +295,30 @@ function campaign_connection_paths(records)
     end
 end
 
+# Scheduler consumers need scientific inputs and connection guards, not the
+# raw solver/continuation histories retained in the immutable result file.
+# Preserve optional absence: missing guards must keep their fail-closed defaults.
+function campaign_record_projection(kind,raw)
+    fields=if kind=="points"
+        ("id","point_id","parameters","signature","audit_only","eligible_for_regions")
+    elseif kind=="paths"
+        ("id","from","to","validated","signature_preserved","status","sample_ids",
+            "forward_tracking_unambiguous","audit_agreement","tracking_guard_failures")
+    elseif kind in ("events","cycles","sections")
+        ("id","kind","classification","nexus_type","status","validated")
+    else
+        throw(ArgumentError("unsupported campaign scheduler evidence kind: $kind"))
+    end
+    projected=Dict{String,Any}(key=>deepcopy(raw[key]) for key in fields if haskey(raw,key))
+    if kind=="points" && haskey(raw,"roots")
+        roots=raw["roots"]
+        roots isa AbstractVector && all(root->root isa AbstractDict && haskey(root,"state"),roots) ||
+            throw(ArgumentError("campaign point roots require ordered state records"))
+        projected["roots"]=[Dict("state"=>deepcopy(root["state"])) for root in roots]
+    end
+    projected
+end
+
 function campaign_records(output,state; before_validation=true)
     records=Dict(key=>Dict{String,Any}[] for key in ("points","paths","events","cycles","sections","audit_exclusions"))
     for job in sort(state["jobs"];by=j->j["id"])
@@ -313,7 +337,7 @@ function campaign_records(output,state; before_validation=true)
         get(result,"status","")=="completed" || continue
         for key in ("points","paths","events","cycles","sections"), (index,raw) in enumerate(get(get(result,"evidence",Dict()),key,[]))
             raw isa AbstractDict || throw(ArgumentError("campaign evidence must contain records"))
-            push!(records[key],merge(deepcopy(raw),Dict("source_job"=>job["id"],
+            push!(records[key],merge(campaign_record_projection(key,raw),Dict("source_job"=>job["id"],
                 "source_evidence_reference"=>campaign_evidence_reference(job,key,index,raw),"campaign_role"=>role,
                 "campaign_shell"=>get(job["payload"],"campaign_shell",0),"campaign_chart"=>get(job["payload"],"campaign_chart",""))))
         end

@@ -152,7 +152,7 @@ end
     data.results["j1"]["evidence"]["paths"]=[Dict("id"=>"interval","from"=>"pj1","to"=>"pj2","status"=>"crosscheck_disagreement","crosscheck_agreement"=>false,"linked_event_ids"=>["fold","trace"])]
     graph=R.campaign_evidence_graph(data)
     witnesses=filter(n->n["node_type"]=="event_witness",graph["nodes"])
-    @test Set(n["classification"] for n in witnesses)==Set(["numerically_validated_fold_witness","trace_zero_candidate"])
+    @test Set(n["display_label"] for n in witnesses)==Set(["numerically_validated_fold_witness","trace_zero_candidate"])
     sides=filter(e->e["kind"]=="event_side_context",graph["edges"])
     @test length(sides)==4
     @test all(e->e["status"]=="unresolved_incident_interval" && !e["interval_validation_inferred_from_event"],sides)
@@ -263,5 +263,180 @@ end
     @test record["base_origin_target_coverage"] # reporting does not alter forward evidence
     @test isempty(diagnostics(Dict("events"=>[Dict("kind"=>"fold","validated"=>false,"status"=>"candidate")])))
     @test !isempty(diagnostics(Dict("events"=>[Dict("kind"=>"fold","validated"=>false,"status"=>"candidate","coefficients"=>Dict("resolved"=>false,"reason"=>"unresolved_zero_eigenvalue_pairing"))])))
+end
+end
+
+module CampaignRecordIdentityTests
+using Test
+const R=getfield(parentmodule(@__MODULE__),:CampaignReportTests)
+@testset "Actual idless nexus schema preserves every source record" begin
+    data=R.fixture(n=24,status="completed",role="proposal")
+    for (index,job) in enumerate(data.jobs)
+        classification=index<=10 ? "cusp" : index<=16 ? "bt" : "candidate_cusp"
+        raw=Dict("classification"=>classification,"validated"=>index<=16,"status"=>index<=16 ? "numerically_validated" : "unresolved","state"=>[0.1,0.2],"parameters"=>Dict("A"=>1.0),"scope"=>"local_numerical_witness")
+        job["result_hash"]=repeat("a",64)
+        data.results[job["id"]]["evidence"]["events"]=[raw]
+    end
+    graph=R.campaign_evidence_graph(data)
+    nodes=filter(n->n["node_type"]=="event_witness",graph["nodes"])
+    @test length(nodes)==24
+    @test count(n->n["validated"]===true,nodes)==16
+    @test count(n->n["classification"]=="cusp",nodes)==10
+    @test count(n->n["classification"]=="bt",nodes)==6
+    @test count(n->n["classification"]=="candidate_cusp",nodes)==8
+    @test all(n->n["identity_scope"]=="saved_record_reference_only",nodes)
+    @test all(n->n["source_evidence_reference"]["evidence_key"]=="events" && n["source_evidence_reference"]["record_index"]==1 && n["source_evidence_reference"]["result_hash"]==repeat("a",64),nodes)
+    @test all(n->n["source_evidence_reference"]["source_result"]=="results/$(n["source_job"]).toml",nodes)
+    @test all(n->!haskey(n,"state") && !haskey(n,"parameters"),nodes) # numerical tuple remains once, at exact raw reference
+    original=Dict(n["source_job"]=>n["id"] for n in nodes)
+    reverse!(data.jobs)
+    @test Dict(n["source_job"]=>n["id"] for n in R.campaign_evidence_graph(data)["nodes"] if n["node_type"]=="event_witness")==original
+end
+@testset "Record positions, namespaces and explicit event links" begin
+    data=R.fixture(n=2,status="completed",role="proposal")
+    raw=Dict("classification"=>"cusp","validated"=>true,"status"=>"numerically_validated")
+    data.results["j1"]["evidence"]=Dict{String,Any}(data.results["j1"]["evidence"])
+    data.results["j1"]["evidence"]["events"]=Any["ignored_nonrecord",raw,copy(raw),merge(raw,Dict("id"=>"declared"))]
+    data.results["j2"]["evidence"]["events"]=[copy(raw)]
+    graph=R.campaign_evidence_graph(data)
+    nodes=filter(n->n["node_type"]=="event_witness",graph["nodes"])
+    @test length(nodes)==4
+    @test length(unique(n["id"] for n in nodes))==4 # repeated tuples remain separate records
+    @test Set(n["source_evidence_reference"]["record_index"] for n in nodes if n["source_job"]=="j1")==Set([2,3,4])
+    @test any(n->n["id"]=="event:declared",nodes)
+    fallback=first(filter(n->n["identity_scope"]=="saved_record_reference_only",nodes))["id"]
+    push!(data.results["j1"]["evidence"]["events"],merge(raw,Dict("id"=>fallback)))
+    graph=R.campaign_evidence_graph(data)
+    @test length(unique(n["id"] for n in graph["nodes"]))==length(graph["nodes"])
+    @test any(n->n["id"]=="event:"*fallback,graph["nodes"])
+end
+@testset "Sections, cycles, neighbors and chart seeds retain source semantics" begin
+    data=R.fixture(n=1,status="completed",role="replacement")
+    data.jobs[1]["payload"]["target_role"]="control"
+    evidence=data.results["j1"]["evidence"]
+    evidence["sections"]=[Dict("status"=>"sampled","validated"=>true,"witness_role"=>"local_neighborhood_witness","scope"=>"bounded sampled section")]
+    evidence["cycles"]=[Dict("status"=>"numerically_validated","validated"=>true,"scope"=>"protected_actual_model_control")]
+    evidence["events"]=[Dict("kind"=>"local_neighborhood_witness","validated"=>true,"scope"=>"sampled_section_neighbors_only"),Dict("kind"=>"branch_termination","termination"=>"step_limit"),Dict("status"=>"completed","origin"=>"algebraic_fold_chart","state"=>[0.1,0.2],"params"=>Dict("A"=>1.0))]
+    nodes=R.campaign_evidence_graph(data)["nodes"]
+    @test Set(n["node_type"] for n in nodes)==Set(["inventory","section_witness","cycle_witness","neighborhood_witness","continuation_termination","event_observation"])
+    witnesses=filter(n->n["node_type"]!="inventory",nodes)
+    @test all(n->n["control_scope"] && n["discovery_yield_eligible"]===false,witnesses)
+    section=only(filter(n->n["node_type"]=="section_witness",nodes))
+    @test section["witness_role"]=="local_neighborhood_witness"
+    @test section["scope"]=="bounded sampled section"
+    @test section["source_evidence_reference"]["evidence_key"]=="sections"
+    seed=only(filter(n->n["node_type"]=="event_observation",nodes))
+    @test seed["status"]=="completed"
+    @test seed["validated"]=="unreported"
+    @test seed["classification"]=="unreported"
+    @test seed["display_label"]=="unclassified_saved_observation"
+    @test seed["source_evidence_reference"]["record_index"]==3
+    io=IOBuffer();R._campaign_render_html(io,R.campaign_report_summary(data),data);html=String(take!(io))
+    @test occursin("section_witness",html) && occursin("cycle_witness",html)
+    @test occursin("results/j1.toml",html)
+end
+end
+
+module CampaignProjectionTests
+using Test,TOML,SHA
+const R=getfield(parentmodule(@__MODULE__),:CampaignReportTests)
+function project(data)
+    results=Dict(j["id"]=>R._campaign_project_result(j,data.results[j["id"]]) for j in data.jobs if haskey(data.results,j["id"]))
+    merge(data,(;results))
+end
+@testset "Compact results preserve complete summary and ordered uncertainty" begin
+    data=R.fixture(n=2,status="completed",role="component_path")
+    evidence=data.results["j1"]["evidence"]
+    evidence["paths"]=[Dict("id"=>"interval","from"=>"pj1","to"=>"pj2","status"=>"signature_change_observed","crosscheck_agreement"=>true,"linked_event_ids"=>["fold"])]
+    evidence["events"]=[Dict("id"=>"fold","kind"=>"fold","validated"=>true,"source_interval_id"=>"interval")]
+    evidence["sections"]=[Dict("status"=>"sampled","transition_curves"=>[Dict("termination"=>"unresolved_corrector")])]
+    evidence["cycles"]=[Dict("status"=>"numerically_validated","orbit"=>Dict("stability"=>"PeriodicOrbitStabilityUnresolved"))]
+    evidence["targeted_continuations"]=[Dict("branches"=>[Dict("finite_outcome"=>"unresolved_96_step_limit")])]
+    evidence["recoveries"]=[Dict("base_point_id"=>"pj1","observed_target_root_count"=>3,"matched_target_roots"=>1,"base_origin_target_coverage"=>false,"terminal_grid_comparison"=>Dict("status"=>"agreement_observed"))]
+    projected=project(data)
+    @test R.campaign_report_summary(data)==R.campaign_report_summary(projected)
+    @test !haskey(projected.results["j1"]["evidence"],"targeted_continuations")
+    @test any(row->get(row,"reason","")=="finite_outcome:unresolved_96_step_limit",R.campaign_report_summary(projected)["unresolved_frontier"])
+    @test R._campaign_project_result(data.jobs[1],projected.results["j1"])===projected.results["j1"]
+    before=IOBuffer();after=IOBuffer()
+    R._campaign_render_html(before,R.campaign_report_summary(data),data)
+    R._campaign_render_html(after,R.campaign_report_summary(projected),projected)
+    @test take!(before)==take!(after)
+end
+@testset "Rich work logs are released after diagnostics are cached" begin
+    data=R.fixture(n=1,status="completed",role="component_path")
+    raw=data.results["j1"];evidence=raw["evidence"]
+    attempts=[Dict("seed"=>[index/10000,.2],"candidate"=>[.1,.2],"status"=>"unresolved","message"=>repeat("work",64)*string(index)) for index in 1:4000]
+    evidence["points"][1]["attempts"]=attempts
+    evidence["points"][1]["roots"]=[Dict("state"=>[.1,.2],"ratio_partition"=>Dict("intervals"=>[Dict("stability"=>"unresolved")]),"rich_metadata"=>collect(1:20000))]
+    evidence["campaign_paths"]=[Dict("forward_tracking"=>Dict("attempts"=>attempts),"endpoint_comparisons"=>[Dict("status"=>"agreement_observed")])]
+    evidence["recoveries"]=[Dict("observed_target_root_count"=>1,"matched_target_roots"=>1,"base_origin_target_coverage"=>true,"levels"=>[Dict("grid_size"=>33,"base_origin_forward"=>Dict("attempts"=>attempts)),Dict("grid_size"=>129,"base_origin_forward"=>Dict("attempts"=>attempts))])]
+    compact=R._campaign_project_result(data.jobs[1],raw)
+    @test R._campaign_unresolved_diagnostics(data.jobs[1],raw)==R._campaign_unresolved_diagnostics(data.jobs[1],compact)
+    @test any(row->row["reason"]=="stability:unresolved",R._campaign_unresolved_diagnostics(data.jobs[1],compact))
+    @test !haskey(compact["evidence"]["points"][1],"attempts")
+    @test compact["evidence"]["points"][1]["roots"]==[nothing]
+    @test !haskey(compact["evidence"]["campaign_paths"][1],"forward_tracking")
+    @test !haskey(compact["evidence"]["recoveries"][1],"levels")
+    @test Base.summarysize(compact)<Base.summarysize(raw)÷20
+    @test R.campaign_report_summary(data)==R.campaign_report_summary(project(data))
+end
+@testset "Projection retains raw positions, malformed root eligibility and cache trust" begin
+    data=R.fixture(n=1,status="completed",role="component_path")
+    data.results["j1"]["evidence"]=Dict{String,Any}(data.results["j1"]["evidence"])
+    data.results["j1"]["evidence"]["events"]=Any["ignored",Dict("classification"=>"cusp","validated"=>true)]
+    data.results["j1"]["evidence"]["points"][1]["roots"]=Dict("invalid_shape"=>Dict("state"=>[.1,.2]))
+    projected=project(data)
+    @test R.campaign_report_summary(data)==R.campaign_report_summary(projected)
+    @test isempty(R.campaign_report_summary(projected)["graph"]["sampled_components"])
+    @test only(filter(n->n["node_type"]=="event_witness",R.campaign_evidence_graph(projected)["nodes"]))["source_evidence_reference"]["record_index"]==2
+    raw=deepcopy(data.results["j1"]);raw["_report_projection_cache"]=Dict("success"=>false,"diagnostics"=>[])
+    @test R._campaign_success(data.jobs[1],raw)
+    changed=deepcopy(data.jobs[1]);changed["status"]="pending"
+    @test_throws ArgumentError R._campaign_success(changed,projected.results["j1"])
+end
+@testset "Reader checks hash before retaining a compact result" begin
+    mktempdir() do directory
+        path=joinpath(directory,"result.toml")
+        result=Dict("status"=>"completed","evidence"=>Dict("points"=>[Dict("id"=>"p","signature"=>"resolved","roots"=>[Dict("state"=>[.1,.2])])]))
+        open(io->TOML.print(io,result),path,"w")
+        job=Dict("id"=>"job","status"=>"completed","result_hash"=>bytes2hex(sha256(read(path))),"payload"=>Dict("campaign_role"=>"inventory"))
+        compact,status,_=R._campaign_read_projected_result(path,job,"results/job.toml")
+        @test isempty(status)
+        @test compact["_report_projection_cache"] isa R.CampaignReportProjectionCache
+        @test R._campaign_success(job,compact)
+        write(path,"corrupt")
+        @test R._campaign_read_projected_result(path,job,"results/job.toml")[2]=="unverified_result"
+        job["result_hash"]=bytes2hex(sha256(read(path)))
+        @test R._campaign_read_projected_result(path,job,"results/job.toml")[2]=="unreadable_result"
+    end
+end
+end
+
+module CampaignEarlyDispatchTests
+using Test,TOML
+include(joinpath(@__DIR__,"..","scripts","atlas","report.jl"))
+include(joinpath(@__DIR__,"..","scripts","atlas","campaign.jl"))
+const generic_reads=Ref(0)
+const campaign_calls=Ref(0)
+atlas_report_data(output)=begin generic_reads[]+=1;error("generic raw corpus reader reached") end
+write_campaign_report(output)=begin campaign_calls[]+=1;"campaign-dispatched" end
+@testset "Real campaign marker dispatch precedes generic corpus loading" begin
+    mktempdir() do output
+        function inputs(state,config)
+            open(io->TOML.print(io,state),joinpath(output,"state.toml"),"w")
+            open(io->TOML.print(io,config),joinpath(output,"config.toml"),"w")
+        end
+        inputs(Dict("protocol"=>CAMPAIGN_PROTOCOL,"jobs"=>[]),Dict("protocol"=>CAMPAIGN_PROTOCOL))
+        @test write_report(output)=="campaign-dispatched"
+        @test campaign_calls[]==1 && generic_reads[]==0
+        inputs(Dict("campaign"=>Dict(),"jobs"=>[]),Dict("protocol"=>CAMPAIGN_PROTOCOL))
+        @test_throws ArgumentError write_report(output)
+        @test campaign_calls[]==1 && generic_reads[]==0
+        inputs(Dict("jobs"=>[]),Dict())
+        exception=try write_report(output);nothing catch err;err end
+        @test exception isa ErrorException && occursin("generic raw corpus reader reached",sprint(showerror,exception))
+        @test generic_reads[]==1 && campaign_calls[]==1
+    end
 end
 end

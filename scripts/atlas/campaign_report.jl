@@ -28,19 +28,35 @@ function campaign_report_data(output)
         if path === nothing || !haskey(job,"result_hash")
             push!(issues,Dict("job"=>id,"status"=>"unverified_result","detail"=>"Missing hash-bound saved result")); continue
         end
-        bytes = read(path)
-        if bytes2hex(sha256(bytes)) != job["result_hash"]
-            push!(issues,Dict("job"=>id,"status"=>"unverified_result","detail"=>"SHA-256 mismatch")); continue
+        projected,issue_status,detail = _campaign_read_projected_result(path,job,relative)
+        if projected===nothing
+            push!(issues,Dict("job"=>id,"status"=>issue_status,"detail"=>detail))
+        else
+            results[id]=projected
         end
-        result = try TOML.parse(String(bytes)) catch
-            push!(issues,Dict("job"=>id,"status"=>"unreadable_result","detail"=>"Malformed TOML")); continue
-        end
-        results[id] = Dict("status"=>get(result,"status","unknown"),"evidence"=>get(result,"evidence",Dict()),"source_result"=>relative)
+        # The parsing frame has returned: reclaim rich TOML work logs before
+        # reading another file, rather than retaining an entire campaign heap.
+        GC.gc(true)
     end
     (;state,config,manifest,jobs,results,issues)
 end
 
+struct CampaignReportProjectionCache
+    binding::Tuple{String,Any,String}
+    success::Bool
+    diagnostics::Vector{Dict{String,Any}}
+end
+_campaign_projection_binding(job)=(string(job["id"]),get(job,"status","pending"),_campaign_role(job))
+function _campaign_projection_cache(job,result)
+    result===nothing && return nothing
+    cache=get(result,"_report_projection_cache",nothing)
+    cache isa CampaignReportProjectionCache || return nothing
+    cache.binding==_campaign_projection_binding(job) || throw(ArgumentError("report projection belongs to a different job snapshot"))
+    cache
+end
 function _campaign_success(job,result)
+    cache=_campaign_projection_cache(job,result)
+    cache===nothing || return cache.success
     get(job,"status","")=="completed" && result !== nothing && get(result,"status","")=="completed" || return false
     if _campaign_role(job) in ("inventory","validation_inventory")
         points=_report_records(get(result["evidence"],"points",[]))
@@ -51,6 +67,8 @@ end
 """Expose declared unresolved diagnostics without changing graph eligibility."""
 function _campaign_unresolved_diagnostics(job,result)
     result===nothing && return Dict{String,Any}[]
+    cache=_campaign_projection_cache(job,result)
+    cache===nothing || return cache.diagnostics
     rows=Dict{String,Any}[];seen=Set{Tuple{String,String}}()
     evidence=get(result,"evidence",Dict())
     observed_transition=any(row->get(row,"status","")=="signature_change_observed" && get(row,"crosscheck_agreement",false)===true,_report_records(get(evidence,"paths",[])))
@@ -109,6 +127,63 @@ function _campaign_unresolved_diagnostics(job,result)
     end
     rows
 end
+# Retained fields are the complete graph/summary consumer contract. Numerical
+# tuples and work logs stay in their hash-bound raw result, not this projection.
+_campaign_select(record,fields)=Dict{String,Any}(key=>record[key] for key in fields if haskey(record,key))
+function _campaign_project_record(key,record)
+    record isa AbstractDict || return nothing # preserve the original array slot
+    if key=="points"
+        projected=_campaign_select(record,("id","signature","audit_only"))
+        roots=get(record,"roots",Any[])
+        projected["roots"]=roots isa AbstractVector ? fill(nothing,length(roots)) : roots isa AbstractDict ? Dict(index=>nothing for index in 1:length(roots)) : roots
+        return projected
+    elseif key=="paths"
+        return _campaign_select(record,("id","from","to","sample_ids","forward_tracking_unambiguous","audit_agreement","tracking_guard_failures","validated","signature_preserved","sampled_inventory_preserved","status","kind","track_clean","origin","track","from_state","to_state","crosscheck_agreement","linked_event_ids"))
+    elseif key in ("events","sections","cycles")
+        return _campaign_select(record,("id","kind","event_type","classification","validated","status","scope","witness_role","discovery_yield_eligible","source_interval_id"))
+    elseif key=="campaign_paths"
+        return Dict{String,Any}("endpoint_comparisons"=>[_campaign_select(row,("status",)) for row in _report_records(get(record,"endpoint_comparisons",[]))],"endpoint_repeats"=>[_campaign_select(row,("original_point_id","fresh_sample_ids")) for row in _report_records(get(record,"endpoint_repeats",[]))])
+    elseif key=="audits"
+        return _campaign_select(record,("status",))
+    elseif key=="recoveries"
+        projected=_campaign_select(record,("target_job_id","target_point_id","base_point_id","base_origin_target_coverage","reverse_target_origin_base_coverage","observed_target_root_count","sampled_inventory_preserved","matched_target_roots","initial_track_count"))
+        projected["terminal_grid_comparison"]=_campaign_select(get(record,"terminal_grid_comparison",Dict()),("status",))
+        return projected
+    end
+    nothing
+end
+
+"""Cache exact raw diagnostics first, then retain only report-consumed fields."""
+function _campaign_project_result(job,result)
+    # A TOML file cannot manufacture the private Julia cache type. Projection
+    # accepts a full raw result or an already projected immutable job snapshot.
+    cache=_campaign_projection_cache(job,result)
+    cache===nothing || return result
+    success=_campaign_success(job,result)
+    diagnostics=_campaign_unresolved_diagnostics(job,result)
+    evidence=Dict{String,Any}()
+    for key in ("points","paths","events","sections","cycles","campaign_paths","audits","recoveries")
+        haskey(result["evidence"],key) || continue
+        records=result["evidence"][key]
+        if records isa AbstractDict
+            evidence[key]=_campaign_project_record(key,records)
+        elseif records isa AbstractVector
+            evidence[key]=[_campaign_project_record(key,row) for row in records]
+        end
+    end
+    Dict{String,Any}("status"=>get(result,"status","unknown"),"source_result"=>result["source_result"],"evidence"=>evidence,"_report_projection_cache"=>CampaignReportProjectionCache(_campaign_projection_binding(job),success,diagnostics))
+end
+
+Base.@noinline function _campaign_read_projected_result(path,job,relative)
+    bytes=read(path)
+    bytes2hex(sha256(bytes))==job["result_hash"] || return (nothing,"unverified_result","SHA-256 mismatch")
+    parsed=try TOML.parse(String(bytes)) catch
+        return (nothing,"unreadable_result","Malformed TOML")
+    end
+    result=Dict{String,Any}("status"=>get(parsed,"status","unknown"),"evidence"=>get(parsed,"evidence",Dict()),"source_result"=>relative)
+    (_campaign_project_result(job,result),"","")
+end
+
 _campaign_fully_resolved(job,result) = _campaign_success(job,result) && isempty(_campaign_unresolved_diagnostics(job,result))
 
 function _campaign_rows(data,key; successful_only=false)
@@ -117,8 +192,14 @@ function _campaign_rows(data,key; successful_only=false)
         result=get(data.results,string(job["id"]),nothing)
         result===nothing && continue
         successful_only && !_campaign_success(job,result) && continue
-        for raw in _report_records(get(result["evidence"],key,[]))
-            push!(rows,merge(Dict{String,Any}(string(k)=>v for (k,v) in raw),Dict("source_job"=>job["id"],"source_result"=>result["source_result"],"campaign_role"=>_campaign_role(job),"round"=>_campaign_round(job),"eligible_for_regions"=>_campaign_success(job,result))))
+        records=get(result["evidence"],key,[])
+        records isa AbstractDict && (records=[records])
+        records isa AbstractVector || continue
+        for (record_index,raw) in enumerate(records)
+            raw isa AbstractDict || continue
+            reference=Dict{String,Any}("source_job"=>job["id"],"source_result"=>result["source_result"],"evidence_key"=>key,"record_index"=>record_index)
+            haskey(job,"result_hash") && (reference["result_hash"]=job["result_hash"])
+            push!(rows,merge(Dict{String,Any}(string(k)=>v for (k,v) in raw),Dict("source_job"=>job["id"],"source_result"=>result["source_result"],"source_evidence_reference"=>reference,"campaign_role"=>_campaign_role(job),"round"=>_campaign_round(job),"eligible_for_regions"=>_campaign_success(job,result),"source_control"=>get(_campaign_payload(job),"target_role","")=="control" || get(_campaign_payload(job),"pilot_role","")=="control")))
         end
     end
     rows
@@ -191,21 +272,29 @@ function campaign_evidence_graph(data)
             end
         end
     end
-    for event in _campaign_rows(data,"events")
-        id=string(get(event,"id",""));isempty(id) && continue
-        event_node="event:"*id;kind=string(get(event,"kind",get(event,"event_type","unknown")))
+    for (collection,prefix,collection_type) in (("events","event","event_observation"),("sections","section","section_witness"),("cycles","cycle","cycle_witness"))
+      for event in _campaign_rows(data,collection)
+        id=string(get(event,"id",""))
+        reference=event["source_evidence_reference"]
+        # This is a record locator, not an inferred identity of a numerical event.
+        # Separate namespaces preserve explicit IDs without fallback collisions.
+        event_node=isempty(id) ? prefix*"-record:"*bytes2hex(codeunits(string(event["source_job"])))*":"*reference["evidence_key"]*":"*string(reference["record_index"]) : prefix*":"*id
+        kind=string(get(event,"kind",get(event,"event_type","unknown")))
         validated=get(event,"validated",false)===true
-        label=kind=="fold" && validated ? "numerically_validated_fold_witness" : kind=="trace_zero" ? "trace_zero_candidate" : string(get(event,"classification",kind*"_candidate"))
-        push!(nodes,Dict("id"=>event_node,"node_type"=>"event_witness","kind"=>kind,"validated"=>validated,"status"=>get(event,"status","candidate"),"classification"=>label,"source_job"=>event["source_job"],"source_result"=>event["source_result"]))
+        label=kind=="fold" && validated ? "numerically_validated_fold_witness" : kind=="trace_zero" ? "trace_zero_candidate" : string(get(event,"classification","unclassified_saved_observation"))
+        node_type=collection!="events" ? collection_type : kind=="local_neighborhood_witness" ? "neighborhood_witness" : kind=="branch_termination" ? "continuation_termination" : (haskey(event,"classification") || kind in ("fold","hopf","trace_zero","cusp","bt")) ? "event_witness" : "event_observation"
+        push!(nodes,Dict("id"=>event_node,"node_type"=>node_type,"kind"=>kind,"validated"=>get(event,"validated","unreported"),"status"=>get(event,"status","unreported"),"classification"=>get(event,"classification","unreported"),"display_label"=>label,"scope"=>get(event,"scope","unreported"),"witness_role"=>get(event,"witness_role","unreported"),"control_scope"=>event["source_control"],"discovery_yield_eligible"=>event["source_control"] ? false : get(event,"discovery_yield_eligible","unreported"),"identity_scope"=>isempty(id) ? "saved_record_reference_only" : "explicit_saved_record_id","source_evidence_reference"=>reference,"source_job"=>event["source_job"],"source_result"=>event["source_result"]))
+        collection=="events" || continue
         for path in paths
             path["source_job"]==event["source_job"] || continue
-            (id in get(path,"linked_event_ids",String[]) || get(path,"id",nothing)==get(event,"source_interval_id",nothing) && haskey(event,"source_interval_id")) || continue
+            (!isempty(id) && id in get(path,"linked_event_ids",String[]) || get(path,"id",nothing)==get(event,"source_interval_id",nothing) && haskey(event,"source_interval_id")) || continue
             side_status=get(path,"status","")=="signature_change_observed" && get(path,"crosscheck_agreement",false)===true ? "sampled_side_context" : "unresolved_incident_interval"
             for endpoint in (string(get(path,"from","")),string(get(path,"to","")))
                 haskey(lookup,endpoint) || continue
-                push!(edges,Dict("id"=>"event-side:"*id*":"*endpoint,"from"=>endpoint,"to"=>event_node,"kind"=>"event_side_context","status"=>side_status,"interval_validation_inferred_from_event"=>false,"source_job"=>event["source_job"],"source_result"=>event["source_result"]))
+                push!(edges,Dict("id"=>"event-side:"*event_node*":"*endpoint,"from"=>endpoint,"to"=>event_node,"kind"=>"event_side_context","status"=>side_status,"interval_validation_inferred_from_event"=>false,"source_job"=>event["source_job"],"source_result"=>event["source_result"]))
             end
         end
+    end
     end
     # Held-out observations never enter the training components or base selection.
     training=[p for p in points if p["campaign_role"] in ("inventory","component_path") && get(p,"audit_only",false)!==true]
@@ -265,7 +354,7 @@ function _campaign_render_html(io,summary,data)
     print(io,"</section><section id=graph><h2>Typed evidence graph</h2><p>This browsable graph is schematic; table order, distances and areas have no parameter-space meaning. Inventory nodes, numerical event witnesses, sampled structural links, transition brackets and uncertainty remain distinct. Equal signatures alone add no edge. Every record links to its single raw source; numerical arrays remain there.</p><p>Filter graph records: <input id=graph-filter aria-label=\"Filter graph records\" type=search></p><div id=graph-records>")
     for node in summary["graph"]["nodes"]
         id=node["id"]
-        print(io,"<details class=graph-record id=",_campaign_anchor(id),"><summary>",_report_escape(get(node,"node_type","unknown"))," · ",_report_escape(id)," · ",_report_escape(get(node,"signature",get(node,"classification",""))),"</summary>")
+        print(io,"<details class=graph-record id=",_campaign_anchor(id),"><summary>",_report_escape(get(node,"node_type","unknown"))," · ",_report_escape(id)," · ",_report_escape(get(node,"signature",get(node,"display_label",get(node,"classification","")))),"</summary>")
         _report_table(io,[node]);print(io,"</details>")
     end
     node_ids=Set(node["id"] for node in summary["graph"]["nodes"])

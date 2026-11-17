@@ -221,6 +221,20 @@ function atlas_timing_rows(jobs)
     rows
 end
 
+# Route a campaign before the historical reader can materialize its raw corpus.
+# Keep this probe in its own frame so its checkpoint parse is not retained by
+# the caller while the specialized report is generated.
+function _report_campaign_active(output_dir)
+    isdefined(@__MODULE__, :campaign_run_marker) || return false
+    state_path=joinpath(output_dir,"state.toml")
+    config_path=joinpath(output_dir,"config.toml")
+    islink(state_path) && throw(ArgumentError("checkpoint must not be a symbolic link"))
+    islink(config_path) && throw(ArgumentError("report configuration must not be a symbolic link"))
+    state=TOML.parsefile(state_path)
+    config=isfile(config_path) ? TOML.parsefile(config_path) : Dict{String,Any}()
+    campaign_run_marker(output_dir,state,config)
+end
+
 """Render the saved atlas evidence without launching scientific computations."""
 function write_report(output_dir)
     output_dir = realpath(output_dir)
@@ -228,14 +242,14 @@ function write_report(output_dir)
     for filename in ("index.html", "base_cases.csv", "timings.csv", "coverage.toml")
         _report_check_target(joinpath(output_dir, filename))
     end
+    if _report_campaign_active(output_dir)
+        return write_campaign_report(output_dir)
+    end
     data = atlas_report_data(output_dir)
     state, jobs, records, issues = data.state, data.jobs, data.records, data.issues
     config_path = joinpath(output_dir, "config.toml")
     islink(config_path) && throw(ArgumentError("report configuration must not be a symbolic link"))
     config = isfile(config_path) ? TOML.parsefile(config_path) : Dict{String,Any}()
-    if isdefined(@__MODULE__, :campaign_run_marker) && campaign_run_marker(output_dir,state,config)
-        return write_campaign_report(output_dir)
-    end
     targeted_active = if isdefined(@__MODULE__, :targeted_run_marker)
         targeted_run_marker(output_dir, state, config)
     else
