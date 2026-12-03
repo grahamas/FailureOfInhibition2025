@@ -7,16 +7,16 @@ It does not certify parameter-space coverage, absence of additional nexuses,
 or completeness of equilibrium or attractor discovery. Every packet retains
 `CompletenessNotCertified`.
 
-Implementation status: the campaign and numerical boundary/rejection repairs
-merged in PRs #162 and #163 after independent review and clean CI. The second
-campaign completed round one without worker failures, then stopped during round
-two because measured checkpoint growth would exceed its frozen 16 MiB limit.
-Both stopped packets remain preserved. Compact queued evidence and an adequate,
-versioned checkpoint, worker-result, and report reserves must be verified before a new
-packet. The numerical
-calibration remains accepted for its unchanged source; final artifact review and
-fresh validation remain outstanding. Every retained packet counts against the
-combined 5 GB allowance.
+Implementation status: PRs #162–#164 delivered the campaign, numerical repairs
+and versioned storage reserves. The third packet completed all 2,958 scheduled
+jobs: 2,942 completed and 16 unresolved, with zero failures. Final report
+processing was killed for excessive memory before writing its outputs. Missing
+witness identities and report/provenance memory retention are being repaired;
+final artifacts and delivery remain pending. Both stopped earlier packets are
+preserved and count against the combined 5 GB allowance. The prescribed routes
+covered 254 single-root validation targets, but each of the two three-root targets
+received only one matching root. This completes the finite computation while
+leaving that stronger substitution test unsuccessful for the selected routes.
 
 ## Dependencies and acceptance
 
@@ -118,10 +118,10 @@ The versioned manifest binds source, numerical policy, selections, stage rules,
 and storage accounting. Preserve strict worker isolation and atomic
 checkpoints. Store raw evidence once and reference it from reports.
 
-The pending storage repair uses versioned operational reserves derived from
+The storage repair merged in PR #164 uses versioned operational reserves derived from
 serialized stress fixtures. The full checkpoint fixture measures 460,303,259
 bytes; an 82-root recovery result measures 71,521,268 bytes; a practical
-three-root report fixture measures 229,141,544 bytes. Proposed limits are
+three-root report fixture measures 229,141,544 bytes. Limits are
 640 MiB for checkpoints, 96 MiB per result, 128 MiB per worker transport file,
 and 320 MiB for reports. Each measured fixture has at least 25% margin. These
 fixtures test storage capacity, not scientific outcomes or a guarantee that

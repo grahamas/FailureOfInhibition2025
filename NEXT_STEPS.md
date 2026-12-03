@@ -7,8 +7,7 @@
 
 ## Next Steps
 
-- [ ] ATLAS-B0R: Compact duplicated queued evidence and size versioned checkpoint, worker-result, and report reserves for the full bounded campaign; verify scientific equivalence and legacy storage-policy validation, then merge before a new packet. Preserve both stopped campaign packets within the combined 5 GB allowance.
-- [ ] ATLAS-B1–B3: Run the replacement 22-job targeted protocol, three balanced exploration rounds over shells 1–4, and fresh validation against frozen bases, subject to readiness and the combined 5 GB ceiling.
+- [ ] ATLAS-B0R: Repair missing witness identities and bound memory in report/provenance processing; verify exact scientific-report equivalence and merge before regenerating the final artifacts.
 - [ ] ATLAS-C1: Review scientific evidence, provenance, storage, and presentation; publish the atlas, explicit unresolved frontier, and reproducible outcome through the clean PR review/merge loop.
 - [ ] Review the five figure claims and candidate captions in `docs/figure_redesign_20261006.md`; choose the final manuscript presentation and biological wording.
 - [ ] If the paper needs a cycle-onset claim, extend and independently test the truncated periodic branch before identifying a bifurcation.
@@ -39,7 +38,7 @@ onset is unresolved. Final results have not been selected.
 
 ## Completed
 
-- [x] ATLAS-B0: Merged the campaign in PR #162 and numerical boundary/rejection repairs in PR #163 after clean review and CI. Renewed calibration passed; the replacement run completed all round-one jobs without failures, then stopped during round two when measured checkpoint growth exposed an insufficient per-file reserve. Execution remains incomplete.
+- [x] ATLAS-B1–B3: Merged storage-capacity repairs in PR #164 and executed the finite campaign: 2,958 terminal jobs, zero failures. The prescribed routes covered all 254 single-root validation targets but only one of three roots in each multiroot target. Final report generation hit a memory limit; artifact repair, review and delivery remain pending.
 
 - [x] ATLAS-A1–A2: Implemented analytic event derivatives and independently reviewed calibration over all 512 original parameter tuples (522 state evaluations) and 11 controls. The corrected cusp passes the unchanged event threshold while the historical biased tuple remains rejected. Campaign execution and final delivery remain pending; see the [completion protocol](docs/zero_drive_completion_protocol.md).
 
