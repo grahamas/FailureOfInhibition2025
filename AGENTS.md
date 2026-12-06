@@ -17,4 +17,4 @@
 
 - Keep `Manifest.toml` and `plotting/Manifest.toml` tracked for reproducibility.
 - Run the root and plotting checks documented in `README.md` for final verification.
-- When including a focused root test file, include `test/test_support.jl` if its helpers are needed.
+- Use the focused test groups in `README.md` for iteration. Reuse a Julia process in the task workspace when possible.

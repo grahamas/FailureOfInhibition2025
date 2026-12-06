@@ -7,31 +7,73 @@ on:
     branches: [main, master]
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Test verification lane selection
+        run: bash .github/scripts/test-select-ci-lane.sh
+      - name: Select verification lane
+        id: lane
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: bash .github/scripts/select-ci-lane.sh
+      - name: Summarize verification lane
+        env:
+          LANE: ${{ steps.lane.outputs.lane }}
+          REASON: ${{ steps.lane.outputs.reason }}
+        run: |
+          printf '### CPU tests: %s lane\n\n%s\n' "$LANE" "$REASON" >> "$GITHUB_STEP_SUMMARY"
       - uses: julia-actions/setup-julia@v2
+        if: steps.lane.outputs.lane != 'docs'
         with:
           version: "1.10.12"
           arch: x64
           show-versioninfo: true
       - uses: julia-actions/cache@v2
+        if: steps.lane.outputs.lane != 'docs'
+        id: julia-cache
+      - name: Summarize cache restore
+        if: steps.lane.outputs.lane != 'docs'
+        env:
+          CACHE_HIT: ${{ steps.julia-cache.outputs.cache-hit }}
+          CACHE_KEY: ${{ steps.julia-cache.outputs.cache-key }}
+          CACHE_PATHS: ${{ steps.julia-cache.outputs.cache-paths }}
+        run: |
+          printf '\n### Julia cache restore\n\nExact key match: `%s` (false can include a restore-key match).\n\nRequested key: `%s`\n\nCache paths:\n```text\n%s\n```\n\nSee the cache action log for the actual restored key or a cache miss.\n' "${CACHE_HIT:-not reported}" "$CACHE_KEY" "$CACHE_PATHS" >> "$GITHUB_STEP_SUMMARY"
       - name: Install and check pilot sandbox tools
+        if: steps.lane.outputs.lane != 'docs'
         run: |
           sudo apt-get update
           sudo apt-get install -y bubblewrap util-linux
           prlimit --core=0:0 -- setpriv --pdeathsig KILL -- bwrap --unshare-user --disable-userns --unshare-pid --die-with-parent --ro-bind / / --proc /proc --dev /dev --remount-ro /dev --cap-drop ALL true
       - name: Instantiate tracked environment
-        run: julia --project=. -e 'using Pkg; Pkg.instantiate()'
+        if: steps.lane.outputs.lane != 'docs'
+        run: |
+          start=$SECONDS
+          trap 'printf "\nRoot environment setup: %s seconds (exit %s).\n" "$((SECONDS - start))" "$?" >> "$GITHUB_STEP_SUMMARY"' EXIT
+          julia --project=. -e 'using Pkg; Pkg.instantiate()'
       - name: Run package tests
+        if: steps.lane.outputs.lane != 'docs'
         env:
           JULIA_NUM_THREADS: "1"
-        run: julia --project=. -e 'using Pkg; Pkg.test()'
+        run: julia --project=. -e 'using Pkg; Pkg.test(; allow_reresolve=false)'
       - name: Instantiate plotting environment
-        run: julia --project=plotting -e 'using Pkg; Pkg.instantiate()'
+        if: steps.lane.outputs.lane != 'docs'
+        run: |
+          start=$SECONDS
+          trap 'printf "\nPlotting environment setup: %s seconds (exit %s).\n" "$((SECONDS - start))" "$?" >> "$GITHUB_STEP_SUMMARY"' EXIT
+          julia --project=plotting -e 'using Pkg; Pkg.instantiate()'
       - name: Run plotting tests
+        if: steps.lane.outputs.lane != 'docs'
         env:
           JULIA_NUM_THREADS: "1"
         run: julia --project=plotting plotting/test/runtests.jl
