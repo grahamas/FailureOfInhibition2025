@@ -193,8 +193,6 @@ if isdefined(fixture_parent,:TargetedEngineTests)
         end
     end
 else
-    @testset "Targeted report integration requires the engine fixture" begin
-        @test_skip false # Full suite loads atlas_targeted_engine.jl before this file.
-    end
+    error("Targeted report integration requires atlas_targeted_engine.jl. Run the report test group.")
 end
 end

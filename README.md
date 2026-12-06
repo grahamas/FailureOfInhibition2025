@@ -39,11 +39,32 @@ sampled regions, transition evidence, fixed-parameter certificates, and unknown
 territory separate. Start with the bounded benchmark before choosing a pilot
 budget.
 
-The root and plotting environments have tracked manifests. From the working
-copy, instantiate and run the test suites with:
+Use Julia 1.10.12 in the task workspace. Instantiate the root environment once
+with `julia --project=. -e 'using Pkg; Pkg.instantiate()'`. For repeated package
+edits, start Julia with `julia --startup-file=no --project=.` and run:
+
+```julia
+using Revise
+include("test/devtests.jl")
+DevTests.run("jacobian")
+```
+
+Load Revise from your development environment before the package. If Revise is
+unavailable, omit that line and restart after source edits. Restart when the
+active environment changes or Revise cannot apply an edit. Each focused run
+loads fresh test fixtures while reusing the package and its compiled methods.
+
+For a fresh focused run, use
+`julia --startup-file=no --project=. test/devtests.jl jacobian`. Select
+`core` for the numerical model, `atlas-worker` for worker and storage integration,
+or `report` for packet and report integration. Worker tests need Linux with
+`bwrap`, `prlimit`, and `setpriv`. Run `plotting` in a separate Julia
+process with `--project=plotting`.
+
+At handoff, run the full root suite and the plotting suite in fresh processes:
 
 ```sh
-julia --project=. -e 'using Pkg; Pkg.instantiate(); Pkg.test()'
+julia --project=. -e 'using Pkg; Pkg.instantiate(); Pkg.test(; allow_reresolve=false)'
 julia --project=plotting -e 'using Pkg; Pkg.instantiate()'
 julia --project=plotting plotting/test/runtests.jl
 ```

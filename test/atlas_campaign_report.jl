@@ -186,9 +186,7 @@ if isdefined(container,:AtlasCampaignScienceTests)
         @test isempty(summary["graph"]["sampled_components"])
     end
 else
-    @testset "Actual adapter integration requires science fixture module" begin
-        @test_skip false
-    end
+    error("Campaign adapter integration requires atlas_campaign_science.jl. Run the report test group.")
 end
 if isdefined(container,:AtlasCampaignTests)
     const C=getfield(container,:AtlasCampaignTests)
@@ -202,9 +200,7 @@ if isdefined(container,:AtlasCampaignTests)
         @test ledger["chart"]==sample["campaign_chart"]
     end
 else
-    @testset "Actual scheduler integration requires scheduler fixture module" begin
-        @test_skip false
-    end
+    error("Campaign scheduler integration requires atlas_campaign.jl. Run the report test group.")
 end
 end
 
