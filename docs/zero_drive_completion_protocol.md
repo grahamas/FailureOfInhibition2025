@@ -7,16 +7,20 @@ It does not certify parameter-space coverage, absence of additional nexuses,
 or completeness of equilibrium or attractor discovery. Every packet retains
 `CompletenessNotCertified`.
 
-Implementation status: PRs #162–#164 delivered the campaign, numerical repairs
-and versioned storage reserves. The third packet completed all 2,958 scheduled
-jobs: 2,942 completed and 16 unresolved, with zero failures. Final report
-processing was killed for excessive memory before writing its outputs. Missing
-witness identities and report/provenance memory retention are being repaired;
-final artifacts and delivery remain pending. Both stopped earlier packets are
-preserved and count against the combined 5 GB allowance. The prescribed routes
-covered 254 single-root validation targets, but each of the two three-root targets
-received only one matching root. This completes the finite computation while
-leaving that stronger substitution test unsuccessful for the selected routes.
+Implementation status: PRs #162–#165 delivered the campaign, numerical repairs,
+versioned storage reserves, and corrected witness reporting with compact evidence
+processing. The third packet completed all 2,958 scheduled jobs: 2,942 completed
+execution and 16 returned unresolved outcomes, with zero failures. The derived
+reports were regenerated successfully on December 6, 2026 and passed independent
+scientific, integrity, and actual browser review. All historical packets remain
+preserved within the combined 5 GB allowance. The [reviewed outcome](zero_drive_campaign_20261117.md)
+records exact artifacts, accounting, provenance, and replay instructions.
+
+The prescribed routes covered all 254 single-root validation targets, while each
+of the two three-root targets received only one matching root. Thus the finite
+protocol is complete, and the stronger substitution test remains unsuccessful
+for those selected routes. Alternative bases and routes were not examined.
+`CompletenessNotCertified` remains unchanged.
 
 ## Dependencies and acceptance
 
