@@ -7,8 +7,6 @@
 
 ## Next Steps
 
-- [ ] ATLAS-B0R: Repair missing witness identities and bound memory in report/provenance processing; verify exact scientific-report equivalence and merge before regenerating the final artifacts.
-- [ ] ATLAS-C1: Review scientific evidence, provenance, storage, and presentation; publish the atlas, explicit unresolved frontier, and reproducible outcome through the clean PR review/merge loop.
 - [ ] Review the five figure claims and candidate captions in `docs/figure_redesign_20261006.md`; choose the final manuscript presentation and biological wording.
 - [ ] If the paper needs a cycle-onset claim, extend and independently test the truncated periodic branch before identifying a bifurcation.
 - [ ] Revise the manuscript manually using the selected results, keeping its scientific choices and wording under author control.
@@ -32,15 +30,17 @@ onset is unresolved. Final results have not been selected.
 
 ## Open Questions
 
+- Should the two partially recovered multiroot targets receive a separately designed follow-up?
+
 - Which bounded model results belong in the final manuscript and supplement?
 - Does the paper need the periodic branch's onset identified?
 - What biological evidence supports the final interpretation?
 
 ## Completed
 
-- [x] ATLAS-B1–B3: Merged storage-capacity repairs in PR #164 and executed the finite campaign: 2,958 terminal jobs, zero failures. The prescribed routes covered all 254 single-root validation targets but only one of three roots in each multiroot target. Final report generation hit a memory limit; artifact repair, review and delivery remain pending.
+- [x] ATLAS-B0R, ATLAS-B1–B3, ATLAS-C1: Completed and independently reviewed the finite atlas: 2,958 terminal jobs, zero failures, and regenerated reports using the repairs merged in PR #165. All 254 single-root validation targets were covered; each of the two three-root targets was only partially recovered by its selected route. The packet remains `CompletenessNotCertified`. See the [reviewed outcome and replay](docs/zero_drive_campaign_20261117.md).
 
-- [x] ATLAS-A1–A2: Implemented analytic event derivatives and independently reviewed calibration over all 512 original parameter tuples (522 state evaluations) and 11 controls. The corrected cusp passes the unchanged event threshold while the historical biased tuple remains rejected. Campaign execution and final delivery remain pending; see the [completion protocol](docs/zero_drive_completion_protocol.md).
+- [x] ATLAS-A1–A2: Implemented analytic event derivatives and independently reviewed calibration over all 512 original parameter tuples (522 state evaluations) and 11 controls. The corrected cusp passes the unchanged event threshold while the historical biased tuple remains rejected. The reviewed finite campaign is recorded in the [completion protocol](docs/zero_drive_completion_protocol.md).
 
 - [x] ATLAS-04A: Implemented and merged the reviewed 22-job targeted protocol in PR #160. ATLAS-04B attempted all three controls; BT and Hopf passed, while refined cusp validation failed and correctly blocked all 19 investigations. This is a readiness outcome, not completed targeted science. See the [saved evidence](docs/zero_drive_targeted_20261111.md).
 
